@@ -198,14 +198,25 @@ def sched_number(f):
 
 
 def sched_times(f):
-    """Third board row: 'STA1820 ETA1806' (arrival) or 'STD0620 ETD0635' (departure), local time."""
+    """Third board row: 'STA1820 ETA1806' (arrival) or 'STD0620 ETD0635' (departure), local time.
+
+    Without an estimate: 'STD2055 ATD2057' (actual time) or 'STD2055 ETD2055' (on time).
+    """
     a = "A" if f.get("flightType") == "A" else "D"
 
     def hhmm(key):
         t = f.get(key)
         return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(TZ).strftime("%H%M") if t else "----"
 
-    return f"ST{a}{hhmm('ST' + a)} ET{a}{hhmm('ET' + a)}"
+    # The airport only sets ETx when it differs from schedule. Fall back to the actual time
+    # (ATD = off-block, ATA = touchdown), then to the scheduled time (on time).
+    if f.get("ET" + a):
+        second = f"ET{a}{hhmm('ET' + a)}"
+    elif f.get("AT" + a):
+        second = f"AT{a}{hhmm('AT' + a)}"
+    else:
+        second = f"ET{a}{hhmm('ST' + a)}"
+    return f"ST{a}{hhmm('ST' + a)} {second}"
 
 
 def remember_flight_number(callsign, number):
@@ -392,6 +403,11 @@ def main():
 
         try:
             aircraft = fetch_aircraft()
+        except urllib.error.HTTPError as e:
+            print(f"fetch failed: {e}", flush=True)
+            aircraft = []
+            if e.code == 429:
+                time.sleep(30)  # rate limited by adsb.lol: back off
         except Exception as e:
             print(f"fetch failed: {e}", flush=True)
             aircraft = []
