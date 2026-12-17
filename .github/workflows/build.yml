@@ -1,0 +1,79 @@
+name: Build executables
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Also publish a GitHub release with the executables"
+        type: boolean
+        default: false
+      tag:
+        description: "Release tag (only used when publishing a release), e.g. v0.1.0"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: zrh-vestaboard-windows.exe
+          # Older Ubuntu = older glibc, so the binary also runs on older distributions and Raspberry Pi OS (x86_64 only)
+          - os: ubuntu-22.04
+            name: zrh-vestaboard-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # tzdata: Windows has no system time zone database for zoneinfo
+      - name: Install build tools
+        run: python -m pip install pyinstaller tzdata
+
+      - name: Build
+        shell: bash
+        run: |
+          SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
+          pyinstaller --onefile --name zrh-vestaboard \
+            --collect-data tzdata \
+            --add-data "airports_icao_iata.json${SEP}." \
+            --add-data "flight_numbers.json${SEP}." \
+            zrh_board.py
+          EXT=""; [ "$RUNNER_OS" = "Windows" ] && EXT=".exe"
+          mv "dist/zrh-vestaboard${EXT}" "dist/${{ matrix.name }}"
+
+      - name: Smoke test (dry run, 15 s)
+        shell: bash
+        run: |
+          DRY_RUN=1 timeout 15 "dist/${{ matrix.name }}" || [ $? -eq 124 ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+
+  release:
+    if: ${{ inputs.release }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [ -n "$TAG" ] || TAG="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --notes "Executables for Windows 11 and Linux (x86_64). Put a .env file with VB_TOKEN next to the executable."

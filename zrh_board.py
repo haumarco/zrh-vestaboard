@@ -11,17 +11,41 @@ Env:
   RUNWAYS        Runway ends to show, default "14,32". "all" for every runway.
   DRY_RUN        1 = print to terminal only (default if no token/key set)
   MIN_SEND_S     Minimum seconds between board updates, default 20
+
+Settings are also read from a .env file next to the script or executable.
 """
 
 import json
 import math
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+# Script folder, or the folder of the .exe / binary when built with PyInstaller.
+# Bundled read-only data lives in sys._MEIPASS for a PyInstaller build.
+FROZEN = getattr(sys, "frozen", False)
+APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
+BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+
+
+def load_dotenv(path):
+    """Read KEY=VALUE lines from .env. Variables already set in the environment win."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_dotenv(os.path.join(APP_DIR, ".env"))
 
 TZ = ZoneInfo("Europe/Zurich")
 ZRH = (47.458, 8.548)
@@ -108,8 +132,10 @@ def fetch_aircraft():
 _route_cache = {}
 
 # Manual ICAO callsign -> real IATA flight number, for callsigns adsbdb cannot map (e.g. BEL1GG -> SN2735)
-_FLIGHT_NO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flight_numbers.json")
-FLIGHT_NUMBERS = json.load(open(_FLIGHT_NO_FILE)) if os.path.exists(_FLIGHT_NO_FILE) else {}
+# Learned entries are written next to the script / executable; a build starts from the bundled copy.
+_FLIGHT_NO_FILE = os.path.join(APP_DIR, "flight_numbers.json")
+_flight_no_src = _FLIGHT_NO_FILE if os.path.exists(_FLIGHT_NO_FILE) else os.path.join(BUNDLE_DIR, "flight_numbers.json")
+FLIGHT_NUMBERS = json.load(open(_flight_no_src)) if os.path.exists(_flight_no_src) else {}
 
 
 def flight_number(callsign, airline_iata):
@@ -144,7 +170,7 @@ def lookup_route(callsign):
     return origin, dest, flight_number(callsign, airline_iata)
 
 
-_AIRPORTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "airports_icao_iata.json")
+_AIRPORTS_FILE = os.path.join(BUNDLE_DIR, "airports_icao_iata.json")
 ICAO_TO_IATA = json.load(open(_AIRPORTS_FILE)) if os.path.exists(_AIRPORTS_FILE) else {}
 
 
@@ -389,6 +415,7 @@ def main():
     queue = []
     last_send = 0.0
     print(f"watching runways {[r.name for r in ends]} (dry run: {not (os.getenv('VB_TOKEN') or os.getenv('VB_LOCAL_KEY')) or os.getenv('DRY_RUN') == '1'})", flush=True)
+    print(f"{len(ICAO_TO_IATA)} airport codes, {len(FLIGHT_NUMBERS)} known flight numbers", flush=True)
 
     night_shown = False
     metar_shown = False

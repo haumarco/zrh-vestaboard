@@ -81,9 +81,8 @@ Requirements: Python 3.9+. Only the standard library is used.
    VB_TOKEN=your-token
    RUNWAYS=14,32
    ```
-3. Run:
+3. Run (`.env` is read automatically):
    ```bash
-   set -a; . ./.env; set +a
    python3 zrh_board.py
    ```
 
@@ -96,7 +95,6 @@ DRY_RUN=1 RUNWAYS=all python3 zrh_board.py
 Show one random flight that landed today:
 
 ```bash
-set -a; . ./.env; set +a
 python3 show_arrival.py
 ```
 
@@ -110,6 +108,22 @@ python3 show_arrival.py
 | `RUNWAYS` | `14,32` | Runway ends to show, comma-separated, or `all` |
 | `MIN_SEND_S` | `20` | Minimum seconds between board updates |
 | `DRY_RUN` | `0` | `1` prints to the terminal only. Also on when no token or key is set |
+
+## Executables (Windows 11, Linux)
+
+No Python needed. Build them on GitHub: **Actions → Build executables → Run workflow**.
+
+- Output: `zrh-vestaboard-windows.exe` and `zrh-vestaboard-linux-x86_64`, as downloads at the bottom of the workflow run.
+- Tick *Also publish a GitHub release* (optional tag, e.g. `v0.1.0`) to attach both files to a release instead.
+- The Linux build is x86_64 only. It does not run on a Raspberry Pi (ARM): use Python there.
+
+Use:
+
+1. Put the executable in its own folder.
+2. Create a `.env` file next to it with `VB_TOKEN=...` (see `.env.example`).
+3. Start it: double-click the `.exe` (a console window opens), or on Linux `chmod +x zrh-vestaboard-linux-x86_64 && ./zrh-vestaboard-linux-x86_64`.
+
+Learned flight numbers are saved to `flight_numbers.json` next to the executable. Windows SmartScreen may warn on first start because the `.exe` is not signed: *More info → Run anyway*.
 
 ## Run on a Raspberry Pi
 
@@ -165,3 +179,4 @@ journalctl -u zrh-vestaboard -f
 | `flight_numbers.json` | Learned and manual callsign → flight number table |
 | `airports_icao_iata.json` | ICAO → IATA airport codes (`OEJN` → `JED`), from OurAirports |
 | `.env` | Token and settings (private, git-ignored) |
+| `.github/workflows/build.yml` | Manual CI build of the Windows and Linux executables |
