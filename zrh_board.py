@@ -16,6 +16,7 @@ Env:
 import json
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -309,8 +310,59 @@ def is_night(dt):
     return hm >= NIGHT_START or hm < NIGHT_END
 
 
-def text_row(text):
-    return ([CODES.get(c, 0) for c in text.upper()] + [0] * 15)[:15]
+def text_row(text, lead=None):
+    cells = [CODES.get(c, 0) for c in text.upper()]
+    if lead is not None:
+        cells = [lead] + cells
+    return (cells + [0] * 15)[:15]
+
+
+# METAR slot: LSZH METARs are issued at :20 and :50, shown at :25 and :55 for 2 minutes
+METAR_URL = "https://aviationweather.gov/api/data/metar?ids=LSZH&format=json"
+METAR_MINUTES = (25, 26, 55, 56)
+CATEGORY_TILE = {"VFR": GREEN, "MVFR": BLUE, "IFR": RED, "LIFR": VIOLET}
+_WX = re.compile(r"^(-|\+|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)*$")
+_CLOUD = re.compile(r"^((FEW|SCT|BKN|OVC)\d{3}(CB|TCU)?|VV\d{3}|NSC|NCD|SKC|CLR)$")
+
+
+def render_metar(m):
+    """Aviation style, e.g. '■LSZH 1950 LIFR' / '36003KT 0600M' / 'FG VV002 Q1014'."""
+    tokens = m["rawOb"].split()
+    for stop in ("TEMPO", "BECMG", "NOSIG", "RMK"):
+        if stop in tokens:
+            tokens = tokens[:tokens.index(stop)]
+    obs = next((t for t in tokens if re.fullmatch(r"\d{6}Z", t)), "000000Z")
+    wind = next((t for t in tokens if re.fullmatch(r"(\d{3}|VRB)\d{2,3}(G\d{2,3})?KT", t)), "")
+    if "CAVOK" in tokens:
+        vis = "CAVOK"
+    else:
+        v = next((t for t in tokens[2:] if re.fullmatch(r"\d{4}", t)), "")
+        vis = "10KM" if v == "9999" else (f"{v}M" if v else "")
+    wx = next((t for t in tokens[2:] if t != "CAVOK" and t not in ("NSW",) and _WX.fullmatch(t)
+               and not t.isdigit() and len(t) >= 2), "")
+    clouds = [t for t in tokens if _CLOUD.fullmatch(t)]
+    ceiling = next((c for c in clouds if c[:3] in ("BKN", "OVC") or c.startswith("VV")), clouds[0] if clouds else "")
+    qnh = next((t for t in tokens if re.fullmatch(r"Q\d{4}", t)), "")
+
+    cat = m.get("fltCat") or ""
+    line1 = f"LSZH {obs[2:6]} {cat}".strip()
+    line2 = f"{wind} {vis}".strip()
+    temp = next((t for t in tokens if re.fullmatch(r"M?\d{2}/M?\d{2}", t)), "")
+    parts = [p for p in (wx, ceiling, qnh) if p]
+    if not wx and not ceiling and temp:
+        parts.insert(0, temp)  # CAVOK etc.: show temperature/dewpoint instead
+    if len(" ".join(parts)) > 15 and wx[:1] in "-+":
+        parts[0] = wx[1:]  # -RA BKN012 Q1003 -> RA BKN012 Q1003
+    while len(" ".join(parts)) > 15 and len(parts) > 1:
+        parts.pop()  # weather matters most (TS, FG): drop QNH first, then cloud
+    line3 = " ".join(parts)
+    grid = [text_row(line1, CATEGORY_TILE.get(cat, WHITE)), text_row(line2), text_row(line3)]
+    return grid, [line1, line2, line3]
+
+
+def fetch_metar():
+    data = http_json(METAR_URL)
+    return data[0] if data else None
 
 
 def main():
@@ -323,10 +375,13 @@ def main():
     print(f"watching runways {[r.name for r in ends]} (dry run: {not (os.getenv('VB_TOKEN') or os.getenv('VB_LOCAL_KEY')) or os.getenv('DRY_RUN') == '1'})", flush=True)
 
     night_shown = False
+    metar_shown = False
+    last_movement = None  # (grid, lines) of the last movement shown, restored after the METAR slot
 
     while True:
         now = time.time()
-        if is_night(datetime.now(TZ)):
+        local = datetime.now(TZ)
+        if is_night(local):
             if not night_shown:
                 send([text_row(ln) for ln in NIGHT_LINES], NIGHT_LINES, tile=False)
                 night_shown = True
@@ -356,11 +411,29 @@ def main():
 
         seen = {k: t for k, t in seen.items() if now - t < 1800}
 
-        if queue and now - last_send >= min_send:
-            ev = queue.pop()  # newest first
-            queue.clear()  # drop stale backlog
-            send(*render(ev))
-            last_send = now
+        if local.minute in METAR_MINUTES:
+            # METAR slot: movements wait in the queue until it ends
+            if not metar_shown and now - last_send >= min_send:
+                try:
+                    m = fetch_metar()
+                    if m:
+                        send(*render_metar(m))
+                        last_send = now
+                except Exception as e:
+                    print(f"metar failed: {e}", flush=True)
+                metar_shown = True
+        else:
+            if metar_shown:
+                metar_shown = False
+                if not queue and last_movement and now - last_send >= min_send:
+                    send(*last_movement)
+                    last_send = now
+            if queue and now - last_send >= min_send:
+                ev = queue.pop()  # newest first
+                queue.clear()  # drop stale backlog
+                last_movement = render(ev)
+                send(*last_movement)
+                last_send = now
 
         time.sleep(POLL_S)
 

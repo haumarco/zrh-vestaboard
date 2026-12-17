@@ -30,11 +30,23 @@ passenger flight number (SN2735, not BEL1GG), STA/ETA or STD/ETD, origin/destina
 Vestaboard Cloud API (max. 1 message per 20 s)
 ```
 
+The board also shows the LSZH METAR at :25 and :55, and a night screen from 23:30 to 06:00.
+
 **Runway classifier.** Each runway end has a corridor along its extended centreline (thresholds from OurAirports).
 
 - Landing: up to 9 km before the threshold, within 700 m of the centreline, track within 20° of the runway heading, below 4500 ft, not climbing.
 - Takeoff: from 1.5 km before the far end to 7 km beyond it, within 900 m of the centreline, track within 25°, below 5000 ft, climbing more than 300 ft/min.
 - The approaches to 14 and 16 overlap north-west of the field. If an aircraft fits several runways, the one with the closest heading wins.
+
+**METAR.** At :25 and :55 (5 minutes after the LSZH METARs at :20 and :50) the board shows the current weather for 2 minutes, from [aviationweather.gov](https://aviationweather.gov/data/api/) (free, no key):
+
+```
+■LSZH 1950 LIFR     tile = flight category: green VFR, blue MVFR, red IFR, violet LIFR
+36003KT 0600M       wind, visibility (9999 = 10KM, CAVOK)
+FG VV002 Q1014      weather, ceiling, QNH
+```
+
+If row 3 is too long, the intensity sign is dropped first (`-RA` → `RA`), then QNH, then the cloud layer. Weather such as `TS` or `FG` is always kept. Without weather and clouds (CAVOK), row 3 shows temperature/dewpoint and QNH. Movements detected during the slot wait. Afterwards the newest movement is shown, or the last one is restored. The METAR slot is skipped during the night screen.
 
 **Night curfew.** From 23:30 to 06:00 the board shows
 
@@ -129,6 +141,7 @@ journalctl -u zrh-vestaboard -f
 |---|---|---|
 | [adsb.lol](https://api.adsb.lol) | Live positions | Free, no key, ODbL. Returns HTTP 429 when polled too fast, so the poll interval is 10 s. |
 | [flightdata.flughafen-zuerich.ch](https://flightdata.flughafen-zuerich.ch/flights) | Flight numbers, registrations, times | Undocumented JSON behind the airport website (about 3 MB, about 3600 flights). Found in [mnemocron/LSZHMovements#2](https://github.com/mnemocron/LSZHMovements/issues/2). Fetched once every 10 min. The airport's website terms restrict automated access: private use only, and ask the airport before doing anything more. |
+| [aviationweather.gov](https://aviationweather.gov/data/api/) | LSZH METAR | Free, no key. |
 | [adsbdb.com](https://www.adsbdb.com) | Fallback route and airline | Free, no key. Routes are sometimes out of date. |
 | [OurAirports](https://ourairports.com/data/) | Runway thresholds, ICAO → IATA airport codes | Thresholds are in the code. `airports_icao_iata.json` (8450 airports) is built from `airports.csv`. |
 | [Vestaboard Cloud API](https://docs.vestaboard.com/docs/read-write-api/introduction) | Display | About 1 message per 15 s. Faster messages may be dropped. |
