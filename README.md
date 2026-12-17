@@ -1,0 +1,141 @@
+# ZRH Vestaboard
+
+Shows live landings and takeoffs at Zurich Airport (LSZH) on a Vestaboard Note (3 × 15).
+
+```
+┌───────────────┐
+│■LDG14 LY343   │   ■ green tile = landing, red tile = takeoff
+│B738 FROM TLV  │   aircraft type + origin / destination (IATA)
+│STA1950 ETA1954│   scheduled + estimated time (local), STD/ETD for departures
+└───────────────┘
+```
+
+By default only runway 14 (landings from the north-west) and runway 32 (takeoffs to the north-west) are shown. Both are the same strip, used in opposite directions.
+
+## How it works
+
+```
+adsb.lol (live ADS-B, every 10 s)
+        │  position, track, altitude, climb rate, registration, callsign
+        ▼
+runway classifier ──► landing on 14? takeoff from 32? (or any runway)
+        │
+        ▼
+Zurich Airport flight list (every 10 min)          adsbdb.com (fallback)
+        │  match by registration + arrival/departure + nearest time
+        ▼
+passenger flight number (SN2735, not BEL1GG), STA/ETA or STD/ETD, origin/destination
+        │
+        ▼
+Vestaboard Cloud API (max. 1 message per 20 s)
+```
+
+**Runway classifier.** Each runway end has a corridor along its extended centreline (thresholds from OurAirports).
+
+- Landing: up to 9 km before the threshold, within 700 m of the centreline, track within 20° of the runway heading, below 4500 ft, not climbing.
+- Takeoff: from 1.5 km before the far end to 7 km beyond it, within 900 m of the centreline, track within 25°, below 5000 ft, climbing more than 300 ft/min.
+- The approaches to 14 and 16 overlap north-west of the field. If an aircraft fits several runways, the one with the closest heading wins.
+
+Each aircraft is reported once per movement (15 min cool-down). When several movements happen within 20 s, only the newest is shown.
+
+**Flight number.** Radio callsigns such as `BEL1GG` or `SWR9BL` are not the numbers passengers see. The lookup order is:
+
+1. **Zurich Airport flight list**, matched by aircraft registration (`OO-SSL` → `SN2735`). Every match is saved to `flight_numbers.json`. Non-commercial entries (`isCommercial: false`, e.g. Rega or business jets) carry placeholder numbers such as `ZRH006`. For those the radio callsign is kept (`SAZ62`). Origin and times still come from the list. The list gives these airports as ICAO codes (`OEJN`), so they are converted to IATA (`JED`). Small airfields without an IATA code keep the ICAO code.
+2. **`flight_numbers.json`**: callsigns learned earlier, plus manual entries. Airlines reuse callsigns daily, so this table works even when the airport list is unavailable.
+3. **Callsigns that are only digits after the airline code**: the airline code is swapped (`SWR287` → `LX287`, via adsbdb).
+4. **Anything else** (private jets, unknown flights): the ICAO callsign.
+
+## Setup
+
+Requirements: Python 3.9+. Only the standard library is used.
+
+1. Create a Vestaboard API token: [web.vestaboard.com](https://web.vestaboard.com) → API → *Create New Token* with *Write* permission. The token is shown only once.
+2. Copy `.env.example` to `.env` and fill in the token (`.env` is git-ignored, keep it private):
+   ```
+   VB_TOKEN=your-token
+   RUNWAYS=14,32
+   ```
+3. Run:
+   ```bash
+   set -a; . ./.env; set +a
+   python3 zrh_board.py
+   ```
+
+Test without touching the board:
+
+```bash
+DRY_RUN=1 RUNWAYS=all python3 zrh_board.py
+```
+
+Show one random flight that landed today:
+
+```bash
+set -a; . ./.env; set +a
+python3 show_arrival.py
+```
+
+### Configuration (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VB_TOKEN` | – | Vestaboard Cloud Read/Write API token |
+| `VB_LOCAL_KEY` | – | Vestaboard Local API key (instead of `VB_TOKEN`) |
+| `VB_HOST` | `vestaboard.local` | Board hostname or IP for the Local API |
+| `RUNWAYS` | `14,32` | Runway ends to show, comma-separated, or `all` |
+| `MIN_SEND_S` | `20` | Minimum seconds between board updates |
+| `DRY_RUN` | `0` | `1` prints to the terminal only. Also on when no token or key is set |
+
+## Run on a Raspberry Pi
+
+Any Pi works (Zero 2 W is enough). Copy the folder to `/home/pi/zrh-vestaboard`, add `.env`, then create `/etc/systemd/system/zrh-vestaboard.service`:
+
+```ini
+[Unit]
+Description=ZRH Vestaboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/home/pi/zrh-vestaboard
+EnvironmentFile=/home/pi/zrh-vestaboard/.env
+ExecStart=/usr/bin/python3 -u zrh_board.py
+Restart=always
+RestartSec=30
+User=pi
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now zrh-vestaboard
+journalctl -u zrh-vestaboard -f
+```
+
+## Data sources
+
+| Source | Used for | Notes |
+|---|---|---|
+| [adsb.lol](https://api.adsb.lol) | Live positions | Free, no key, ODbL. Returns HTTP 429 when polled too fast, so the poll interval is 10 s. |
+| [flightdata.flughafen-zuerich.ch](https://flightdata.flughafen-zuerich.ch/flights) | Flight numbers, registrations, times | Undocumented JSON behind the airport website (about 3 MB, about 3600 flights). Found in [mnemocron/LSZHMovements#2](https://github.com/mnemocron/LSZHMovements/issues/2). Fetched once every 10 min. The airport's website terms restrict automated access: private use only, and ask the airport before doing anything more. |
+| [adsbdb.com](https://www.adsbdb.com) | Fallback route and airline | Free, no key. Routes are sometimes out of date. |
+| [OurAirports](https://ourairports.com/data/) | Runway thresholds, ICAO → IATA airport codes | Thresholds are in the code. `airports_icao_iata.json` (8450 airports) is built from `airports.csv`. |
+| [Vestaboard Cloud API](https://docs.vestaboard.com/docs/read-write-api/introduction) | Display | About 1 message per 15 s. Faster messages may be dropped. |
+
+## Known limits
+
+- adsb.lol coverage close to the ground is good at ZRH, but not guaranteed. An own RTL-SDR receiver with readsb would remove this dependency.
+- Night curfew (about 23:30–06:00): nothing moves, so the board keeps the last movement.
+- If the airport list is unavailable and a callsign is not in `flight_numbers.json`, letter-style callsigns (e.g. `DLH4AB`) are shown as they are.
+- The Local API (`VB_LOCAL_KEY`) needs an enablement token from Vestaboard (form at vestaboard.com/local-api). It is supported in code but not tested.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `zrh_board.py` | Live watcher: detection, flight lookup, rendering, sending |
+| `show_arrival.py` | One-shot: random flight that landed today |
+| `flight_numbers.json` | Learned and manual callsign → flight number table |
+| `airports_icao_iata.json` | ICAO → IATA airport codes (`OEJN` → `JED`), from OurAirports |
+| `.env` | Token and settings (private, git-ignored) |
