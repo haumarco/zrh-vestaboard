@@ -17,6 +17,7 @@ import json
 import math
 import os
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -270,13 +271,13 @@ def render(ev):
     return grid, [line1, line2, line3]
 
 
-def send(grid, lines):
+def send(grid, lines, tile=True):
     token, local_key = os.getenv("VB_TOKEN"), os.getenv("VB_LOCAL_KEY")
     dry = os.getenv("DRY_RUN", "0") == "1" or not (token or local_key)
     border = "+" + "-" * 16 + "+"
     print(border)
     for i, ln in enumerate(lines):
-        lead = "#" if i == 0 else ""
+        lead = "#" if i == 0 and tile else ""
         print("|" + (lead + ln).ljust(16)[:16] + "|")
     print(border, flush=True)
     if dry:
@@ -289,8 +290,27 @@ def send(grid, lines):
             host = os.getenv("VB_HOST", "vestaboard.local")
             http_json(f"http://{host}:7000/local-api/message", grid,
                       {"X-Vestaboard-Local-Api-Key": local_key}, method="POST")
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            print("board already shows this message", flush=True)
+        else:
+            print(f"send failed: {e}", flush=True)
     except Exception as e:
         print(f"send failed: {e}", flush=True)
+
+
+# Night curfew at ZRH: no regular movements between 23:30 and 06:00
+NIGHT_START, NIGHT_END = (23, 30), (6, 0)
+NIGHT_LINES = ["LEIDER BIS 0600", "KEIN FLUGLAERM", "SAVE THE PLANET"]
+
+
+def is_night(dt):
+    hm = (dt.hour, dt.minute)
+    return hm >= NIGHT_START or hm < NIGHT_END
+
+
+def text_row(text):
+    return ([CODES.get(c, 0) for c in text.upper()] + [0] * 15)[:15]
 
 
 def main():
@@ -302,8 +322,19 @@ def main():
     last_send = 0.0
     print(f"watching runways {[r.name for r in ends]} (dry run: {not (os.getenv('VB_TOKEN') or os.getenv('VB_LOCAL_KEY')) or os.getenv('DRY_RUN') == '1'})", flush=True)
 
+    night_shown = False
+
     while True:
         now = time.time()
+        if is_night(datetime.now(TZ)):
+            if not night_shown:
+                send([text_row(ln) for ln in NIGHT_LINES], NIGHT_LINES, tile=False)
+                night_shown = True
+            queue.clear()
+            time.sleep(60)
+            continue
+        night_shown = False
+
         try:
             aircraft = fetch_aircraft()
         except Exception as e:

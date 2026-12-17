@@ -36,6 +36,16 @@ Vestaboard Cloud API (max. 1 message per 20 s)
 - Takeoff: from 1.5 km before the far end to 7 km beyond it, within 900 m of the centreline, track within 25°, below 5000 ft, climbing more than 300 ft/min.
 - The approaches to 14 and 16 overlap north-west of the field. If an aircraft fits several runways, the one with the closest heading wins.
 
+**Night curfew.** From 23:30 to 06:00 the board shows
+
+```
+LEIDER BIS 0600
+KEIN FLUGLAERM
+SAVE THE PLANET
+```
+
+Movements in that window (late delayed flights) are not shown, and adsb.lol is not polled. The message stays until the first movement after 06:00 replaces it.
+
 Each aircraft is reported once per movement (15 min cool-down). When several movements happen within 20 s, only the newest is shown.
 
 **Flight number.** Radio callsigns such as `BEL1GG` or `SWR9BL` are not the numbers passengers see. The lookup order is:
@@ -126,7 +136,6 @@ journalctl -u zrh-vestaboard -f
 ## Known limits
 
 - adsb.lol coverage close to the ground is good at ZRH, but not guaranteed. An own RTL-SDR receiver with readsb would remove this dependency.
-- Night curfew (about 23:30–06:00): nothing moves, so the board keeps the last movement.
 - If the airport list is unavailable and a callsign is not in `flight_numbers.json`, letter-style callsigns (e.g. `DLH4AB`) are shown as they are.
 - The Local API (`VB_LOCAL_KEY`) needs an enablement token from Vestaboard (form at vestaboard.com/local-api). It is supported in code but not tested.
 
