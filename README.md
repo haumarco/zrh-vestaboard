@@ -10,7 +10,9 @@ Shows live landings and takeoffs at Zurich Airport (LSZH) on a Vestaboard Note (
 └───────────────┘
 ```
 
-Zurich Airport only sets an estimated time when it differs from the schedule. Without one, row 3 shows the actual time instead (`STD2055 ATD2057`; ATD is off-block, ATA is touchdown). If there is no actual time either, the flight is on time and the estimate equals the schedule (`STD2055 ETD2055`).
+For landings, the ETA is calculated by the board: detection time + 2 minutes. A landing is detected up to 9 km before the threshold, about 2 minutes before touchdown, and the airport's ETA is often outdated at that point.
+
+For departures, Zurich Airport only sets an estimated time when it differs from the schedule. Without one, row 3 shows the actual time instead (`STD2055 ATD2057`; ATD is off-block, ATA is touchdown). If there is no actual time either, the flight is on time and the estimate equals the schedule (`STD2055 ETD2055`).
 
 By default only runway 14 (landings from the north-west) and runway 32 (takeoffs to the north-west) are shown. Both are the same strip, used in opposite directions.
 

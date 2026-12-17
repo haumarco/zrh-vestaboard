@@ -20,7 +20,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Europe/Zurich")
@@ -197,10 +197,11 @@ def sched_number(f):
     return f"{f['FLC']}{f['FLN'].lstrip('0') or '0'}"
 
 
-def sched_times(f):
+def sched_times(f, eta=None):
     """Third board row: 'STA1820 ETA1806' (arrival) or 'STD0620 ETD0635' (departure), local time.
 
     Without an estimate: 'STD2055 ATD2057' (actual time) or 'STD2055 ETD2055' (on time).
+    `eta` (datetime) overrides the airport's ETA, which is often outdated on final approach.
     """
     a = "A" if f.get("flightType") == "A" else "D"
 
@@ -210,7 +211,9 @@ def sched_times(f):
 
     # The airport only sets ETx when it differs from schedule. Fall back to the actual time
     # (ATD = off-block, ATA = touchdown), then to the scheduled time (on time).
-    if f.get("ET" + a):
+    if a == "A" and eta is not None:
+        second = f"ETA{eta.astimezone(TZ):%H%M}"
+    elif f.get("ET" + a):
         second = f"ET{a}{hhmm('ET' + a)}"
     elif f.get("AT" + a):
         second = f"AT{a}{hhmm('AT' + a)}"
@@ -270,7 +273,9 @@ def render(ev):
         line2 = f"{actype} TO {dest}" if dest else actype
     alt = int(ac.get("alt_baro", 0))
     line1 = f"{kind}{rwy} {callsign}"
-    line3 = sched_times(sched) if sched else f"{when:%H:%M} {alt}FT"
+    # Landing is detected up to 9 km before the threshold, about 2 minutes before touchdown
+    eta = when + timedelta(minutes=2) if kind == "LDG" else None
+    line3 = sched_times(sched, eta) if sched else f"{when:%H:%M} {alt}FT"
 
     def row(text, lead=None):
         cells = [CODES.get(c, 0) for c in text.upper()]
