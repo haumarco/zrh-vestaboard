@@ -19,7 +19,7 @@ By default only runway 14 (landings from the north-west) and runway 32 (takeoffs
 ## How it works
 
 ```
-adsb.lol (live ADS-B, every 10 s)
+adsb.fi, fallback adsb.lol (live ADS-B, every 10 s)
         │  position, track, altitude, climb rate, registration, callsign
         ▼
 runway classifier ──► landing on 14? takeoff from 32? (or any runway)
@@ -60,7 +60,7 @@ KEIN FLUGLAERM
 SAVE THE PLANET
 ```
 
-Movements in that window (late delayed flights) are not shown, and adsb.lol is not polled. The message stays until the first movement after 06:00 replaces it.
+Movements in that window (late delayed flights) are not shown, and no ADS-B data is requested. The message stays until the first movement after 06:00 replaces it.
 
 Each aircraft is reported once per movement (15 min cool-down). When several movements happen within 20 s, only the newest is shown.
 
@@ -157,16 +157,29 @@ journalctl -u zrh-vestaboard -f
 
 | Source | Used for | Notes |
 |---|---|---|
-| [adsb.lol](https://api.adsb.lol) | Live positions | Free, no key, ODbL. Returns HTTP 429 when polled too fast, so the poll interval is 10 s. |
+| [adsb.fi](https://github.com/adsbfi/opendata) | Live positions | Free, no key, personal non-commercial use, max. 1 request/s. |
+| [adsb.lol](https://api.adsb.lol) | Live positions (fallback) | Free, no key, ODbL. Only 500 requests per IP per day: used only when adsb.fi fails. |
 | [flightdata.flughafen-zuerich.ch](https://flightdata.flughafen-zuerich.ch/flights) | Flight numbers, registrations, times | Undocumented JSON behind the airport website (about 3 MB, about 3600 flights). Found in [mnemocron/LSZHMovements#2](https://github.com/mnemocron/LSZHMovements/issues/2). Fetched once every 10 min. The airport's website terms restrict automated access: private use only, and ask the airport before doing anything more. |
 | [aviationweather.gov](https://aviationweather.gov/data/api/) | LSZH METAR | Free, no key. |
 | [adsbdb.com](https://www.adsbdb.com) | Fallback route and airline | Free, no key. Routes are sometimes out of date. |
 | [OurAirports](https://ourairports.com/data/) | Runway thresholds, ICAO → IATA airport codes | Thresholds are in the code. `airports_icao_iata.json` (8450 airports) is built from `airports.csv`. |
 | [Vestaboard Cloud API](https://docs.vestaboard.com/docs/read-write-api/introduction) | Display | About 1 message per 15 s. Faster messages may be dropped. |
 
+## Requests per hour
+
+During operating hours (06:00–23:30). At night only the night screen is sent once.
+
+| Target | How often | Per hour |
+|---|---|---|
+| adsb.fi (adsb.lol fallback) | every 10 s | 360 |
+| Zurich Airport flight list (about 3 MB) | at most every 10 min, only when a movement needs it | ≤ 6 |
+| adsbdb.com | once per new callsign (cached) | about 20–40 |
+| aviationweather.gov | :25 and :55 | 2 |
+| Vestaboard | at most every 20 s, one per movement shown + METAR | about 20–60 |
+
 ## Known limits
 
-- adsb.lol coverage close to the ground is good at ZRH, but not guaranteed. An own RTL-SDR receiver with readsb would remove this dependency.
+- ADS-B coverage close to the ground is good at ZRH, but not guaranteed. An own RTL-SDR receiver with readsb would remove this dependency.
 - If the airport list is unavailable and a callsign is not in `flight_numbers.json`, letter-style callsigns (e.g. `DLH4AB`) are shown as they are.
 - The Local API (`VB_LOCAL_KEY`) needs an enablement token from Vestaboard (form at vestaboard.com/local-api). It is supported in code but not tested.
 

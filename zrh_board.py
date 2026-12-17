@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show Zurich (LSZH) landings and takeoffs on a Vestaboard Note (3x15).
 
-Data: adsb.lol (live ADS-B, no key) + adsbdb.com (callsign -> route).
+Data: adsb.fi / adsb.lol (live ADS-B, no key), Zurich Airport flight list, adsbdb.com, aviationweather.gov.
 Output: Vestaboard Cloud Read/Write API, Local API, or terminal (dry run).
 
 Env:
@@ -124,9 +124,24 @@ def http_json(url, data=None, headers=None, method=None, timeout=10):
         return json.loads(raw) if raw else None
 
 
+# Live ADS-B sources, same readsb JSON format. adsb.fi first (1 request/s, no daily cap);
+# adsb.lol allows only 500 requests per IP per day, so it is the fallback.
+ADSB_SOURCES = [
+    ("adsb.fi", f"https://opendata.adsb.fi/api/v2/lat/{ZRH[0]}/lon/{ZRH[1]}/dist/{RADIUS_NM}", "aircraft"),
+    ("adsb.lol", f"https://api.adsb.lol/v2/point/{ZRH[0]}/{ZRH[1]}/{RADIUS_NM}", "ac"),
+]
+
+
 def fetch_aircraft():
-    url = f"https://api.adsb.lol/v2/point/{ZRH[0]}/{ZRH[1]}/{RADIUS_NM}"
-    return http_json(url).get("ac", [])
+    """Aircraft near ZRH from the first source that answers. Raises the last error if all fail."""
+    error = None
+    for name, url, key in ADSB_SOURCES:
+        try:
+            return http_json(url).get(key) or []
+        except Exception as e:
+            print(f"{name} failed: {e}", flush=True)
+            error = e
+    raise error
 
 
 _route_cache = {}
@@ -208,9 +223,15 @@ def match_schedule(reg, kind, when):
         return None
     reg = reg.replace("-", "").upper()
     ftype = "A" if kind == "LDG" else "D"
-    best, best_dt = None, 3 * 3600
+    best, best_dt = None, 90 * 60
+    # An aircraft lands or departs only once per flight: skip entries that are already done.
+    # ATA = touchdown; ATD = off-block, takeoff follows within about an hour.
+    done_key, done_age = ("ATA", 10 * 60) if ftype == "A" else ("ATD", 60 * 60)
     for f in zrh_schedule():
         if f.get("flightType") != ftype or (f.get("REG") or "").upper() != reg:
+            continue
+        done = _parse_time(f.get(done_key))
+        if done is not None and done < when - done_age:
             continue
         keys = ("ATA", "ETA", "STA") if ftype == "A" else ("ATD", "ETD", "STD")
         t = next((_parse_time(f[k]) for k in keys if f.get(k)), None)
@@ -439,7 +460,7 @@ def main():
             print(f"fetch failed: {e}", flush=True)
             aircraft = []
             if e.code == 429:
-                time.sleep(30)  # rate limited by adsb.lol: back off
+                time.sleep(30)  # rate limited by every source: back off
         except Exception as e:
             print(f"fetch failed: {e}", flush=True)
             aircraft = []
