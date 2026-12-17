@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -112,6 +113,25 @@ for a, b in RUNWAY_PAIRS:
     RUNWAY_ENDS += [RunwayEnd(a, b), RunwayEnd(b, a)]
 
 
+def _ssl_context():
+    """System certificates plus the certifi bundle, if installed.
+
+    Windows only fetches missing root certificates (e.g. Amazon Root CA 1 for
+    cloud.vestaboard.com) on demand for its own programs, not for Python.
+    The executables bundle certifi so verification works on a fresh PC.
+    """
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except ImportError:
+        pass
+    return ctx
+
+
+SSL_CONTEXT = _ssl_context()
+
+
 def http_json(url, data=None, headers=None, method=None, timeout=10):
     h = {"User-Agent": USER_AGENT, **(headers or {})}
     body = None
@@ -119,7 +139,7 @@ def http_json(url, data=None, headers=None, method=None, timeout=10):
         body = json.dumps(data).encode()
         h["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body, headers=h, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as r:
         raw = r.read()
         return json.loads(raw) if raw else None
 
@@ -436,7 +456,13 @@ def main():
     queue = []
     last_send = 0.0
     print(f"watching runways {[r.name for r in ends]} (dry run: {not (os.getenv('VB_TOKEN') or os.getenv('VB_LOCAL_KEY')) or os.getenv('DRY_RUN') == '1'})", flush=True)
-    print(f"{len(ICAO_TO_IATA)} airport codes, {len(FLIGHT_NUMBERS)} known flight numbers", flush=True)
+    try:
+        import certifi  # noqa: F401
+        certs = "system + certifi"
+    except ImportError:
+        certs = "system only"
+    print(f"{len(ICAO_TO_IATA)} airport codes, {len(FLIGHT_NUMBERS)} known flight numbers, certificates: {certs}",
+          flush=True)
 
     night_shown = False
     metar_shown = False

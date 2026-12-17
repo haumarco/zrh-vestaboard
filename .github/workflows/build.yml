@@ -34,8 +34,9 @@ jobs:
           python-version: "3.12"
 
       # tzdata: Windows has no system time zone database for zoneinfo
+      # certifi: root certificates Windows does not ship by default (e.g. Amazon Root CA 1 for Vestaboard)
       - name: Install build tools
-        run: python -m pip install pyinstaller tzdata
+        run: python -m pip install pyinstaller tzdata certifi
 
       - name: Build
         shell: bash
@@ -43,6 +44,7 @@ jobs:
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
           pyinstaller --onefile --name zrh-vestaboard \
             --collect-data tzdata \
+            --collect-data certifi \
             --add-data "airports_icao_iata.json${SEP}." \
             --add-data "flight_numbers.json${SEP}." \
             zrh_board.py
